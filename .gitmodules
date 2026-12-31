@@ -8,3 +8,9 @@
 [submodule "gvsoc"]
 	path = gvsoc
 	url = https://github.com/gvsoc/gvsoc.git
+[submodule "pytorch-benchmarks"]
+	path = pytorch-benchmarks
+	url = https://github.com/mrusci/pytorch-benchmarks.git
+[submodule "tiny-training-compiler"]
+	path = tiny-training-compiler
+	url = https://github.com/mrusci/tiny-training-compiler.git
