@@ -216,7 +216,7 @@ match/test/models/odl/
 
 Each model directory contains `model_graph_fw.relay`, `model_graph_bw.relay`,
 and `model_params.txt`. These files are pre-generated (see
-[Regenerating the Relay graphs](#regenerating-the-relay-graphs) for how to
+[Generating the Relay graphs](#generating-the-relay-graphs) for how to
 reproduce this step).
 
 ### Automated experiment run
@@ -332,33 +332,59 @@ cd test/builds/last_build
 make clean all run
 ```
 
-## Generate the Relay graphs
+## Generating the Relay graphs
 
-The full model-to-Relay path uses the two companion submodules.
-**Generate forward/backward Relay graphs** with `tiny-training-compiler`:
-it provides ONNX conversion and the compile-time automatic-differentiation
-flow producing forward/backward Relay graphs and the parameter file. Relevant
-entry points include `generate_training_graph.py` and
-`compilation/convert_onnx_relay_train.py`; see the repository README and
-`compilation/README.md` for setup and usage details.
+The model-to-Relay path is handled by the
+[`tiny-training-compiler`](tiny-training-compiler/) repository: starting from a
+PyTorch checkpoint, it performs the ONNX export, runs compile-time automatic
+differentiation, and produces the forward/backward Relay graphs and the
+parameter file.
 
-Place the generated files under `match/test/models/odl/<model>/` using the names
-expected by `match/test/test_odl.py` and the scripts:
-`model_graph_fw.relay`, `model_graph_bw.relay`, and the parameter file
-(`model_params.txt`). Then run `scripts/run_experiments.sh` as described above.
+Detailed setup and usage instructions — including the TVM prerequisite and an
+input example — are available in
+[`tiny-training-compiler/README.md`](tiny-training-compiler/README.md).
+The generated Relay graphs can then be placed in
+`match/test/models/odl/<model>/` and used by the experiment scripts as
+described above.
 
-## Reproduce the DNN training
+## Reproduce the DNN training (paper results and pth model generation)
 
-**Train the PyTorch models** with `pytorch-benchmarks`. The ODL training
-examples are in `pytorch-benchmarks/examples/`; GroupNorm variants are selected
-with `--model_name`, for example:
+The PyTorch training experiments in the paper are run from the
+`pytorch-benchmarks/examples/` directory. The commands below reproduce the
+baseline BatchNorm models and the GroupNorm variants with different batch
+sizes (`--model_name` selects the architecture/GroupNorm variant and
+`--batch_size` sets the training batch size):
 
-- `kws`: `--model_name ds_cnn_groupnorm`
-- `vww`: `--model_name mobilenet_groupnorm`
-- `imcls`: `--model_name resnet_8_groupnorm`
+Baseline (BatchNorm):
 
-See `pytorch-benchmarks/examples/README_odl.md` and the repository README for
-how to export a training model and verify accuracy in PyTorch training.
+```bash
+python image_classification_example.py --log --log_dir imgcls_baseline
+python visual_wake_words_example.py --log --log_dir vww_baseline
+python keyword_spotting_example.py --log --log_dir kws_baseline
+```
+
+GroupNorm, batch size 8:
+
+```bash
+python visual_wake_words_example.py --log --log_dir vww_gn8_b8 --model_name mobilenet_groupnorm --batch_size 8
+python keyword_spotting_example.py --log --log_dir kws_gn8_b8 --model_name ds_cnn_groupnorm --batch_size 8
+python image_classification_example.py --log --log_dir imgcls_gn8_b8 --model_name resnet_8_groupnorm --batch_size 8
+```
+
+GroupNorm, batch size 1:
+
+```bash
+python visual_wake_words_example.py --log --log_dir vww_gn8_b1 --model_name mobilenet_groupnorm --batch_size 1
+python keyword_spotting_example.py --log --log_dir kws_gn8_b1 --model_name ds_cnn_groupnorm --batch_size 1
+python image_classification_example.py --log --log_dir imgcls_gn8_b1 --model_name resnet_8_groupnorm --batch_size 1
+```
+
+If the `pytorch-benchmarks` package is not installed, make it importable with:
+
+```bash
+export PYT_BENCH=<path_to_dir>/pytorch-benchmarks
+export PYTHONPATH=$PYT_BENCH:${PYTHONPATH}
+```
 
 ## Notes
 
