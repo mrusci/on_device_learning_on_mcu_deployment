@@ -398,14 +398,27 @@ export PYTHONPATH=$PYT_BENCH:${PYTHONPATH}
 
 ## License and acknowledgments
 
+The original code and documentation in this repository are licensed under the
+Apache License, Version 2.0. See [LICENSE](LICENSE).
+
+The companion repositories are separate works distributed under their own
+licenses:
+
+- `match` — Apache License 2.0
+- `pytorch-benchmarks` — Apache License 2.0
+- `tiny-training-compiler` — MIT License (Copyright (c) 2022 MIT HAN Lab)
+- `pulp-sdk` — Apache License 2.0
+- `gvsoc` — Apache License 2.0
+
+External tools, libraries, datasets, and the PULP RISC-V toolchain remain
+subject to their respective upstream licenses. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
+
 The backend builds on [MATCH](https://github.com/mrusci/match/tree/odl), TVM,
 the PULP software ecosystem, and GVSoC. The training benchmarks build on
 `pytorch-benchmarks` (EML-EDA), and `tiny-training-compiler` builds on the
 Tiny Training Engine / on-device training work from MIT HAN Lab. See the
 paper for the full methodology and references.
-
-Repository license and third-party attribution details will be finalized
-before the public release.
 
 
 
