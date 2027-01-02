@@ -177,17 +177,27 @@ cd ..
 ```
 
 3. Configure the simulated memory **before building GVSoC**. GVSoC and the
-   PULP SDK come with different default memory configurations; the helper
+   PULP SDK come with different default memory configurations. The helper
    script aligns the GVSoC memory maps, PULP SDK linker script, and
-   architecture headers. It modifies only the GVSoC and PULP SDK checkouts and
-   does not modify MATCH; `match/test/targets/pulp_open.py` is already set to
-   the expected memory values.
+   architecture headers; it can also configure the PULP SDK FC stack size and
+   the GVSoC FC instruction cache at reset. It modifies only the GVSoC and
+   PULP SDK checkouts and does not modify MATCH;
+   `match/test/targets/pulp_open.py` is already set to the expected memory
+   values.
 
 ```bash
 python3 scripts/set_memory_sizes.py --show
 python3 scripts/set_memory_sizes.py --l1 128KiB --l2 1600KiB
+python3 scripts/set_memory_sizes.py --fc-stack 16KiB
+python3 scripts/set_memory_sizes.py --icache
 python3 scripts/set_memory_sizes.py --show
 ```
+
+`--fc-stack` sets the FC stack size in the PULP SDK linker script (the
+upstream default is 2 KiB; 16 KiB avoids overflow on large backward/training
+graphs). `--icache` / `--no-icache` enable or disable the GVSoC FC instruction
+cache at reset (disabled is the upstream default). Use `--restore` to restore
+all upstream settings, and `--units` to list the supported size units.
 
 4. Install GVSoC:
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set the L1 and L2 memory sizes of the pulp_open platform.
+"""Set the L1/L2 memory sizes, FC stack size and FC icache option of the pulp_open platform.
 
 The sizes are hardcoded, in a handful of different notations, in two
 independent repositories:
@@ -17,11 +17,23 @@ match is deliberately not touched: test/targets/pulp_open.py holds the match
 side of the configuration (and the cluster libs derive L1_SCRATCHPAD_SIZE from
 it via PulpCluster.module_options), so it stays hand-edited.
 
+FC stack (pulp-sdk link.ld)
+---------------------------
+In rtos/pulpos/pulp/kernel/chips/pulp/link.ld, .stack was 0x800 (2 KiB) and
+sits immediately after .rodata. Large backward/training graphs (e.g. vww_bw at
+~2.7 KiB and vww training loop at ~4.1 KiB FC call-chain frames) overflowed
+downward past stack_start, corrupting .rodata constants and causing errors up
+to 3.7e6 across 320/505 nodes. Raising .stack to 0x4000 (16 KiB) with
+--fc-stack 16KiB eliminates the overflow (0/505 errors).
+
+FC instruction cache (gvsoc soc.json)
+------------------------------------
+The pulp_open SoC configuration includes an fc_icache block. The script can
+enable the cache at reset (--icache, adds "enabled": true) or restore the
+upstream disabled default (--no-icache/--restore, removes the field).
+
 Usage
 -----
-The script resolves the repository root from its own location, so it can be
-invoked from the repository root (recommended) or any other directory:
-
   # show what is currently configured
   python3 scripts/set_memory_sizes.py --show
 
@@ -31,8 +43,15 @@ invoked from the repository root (recommended) or any other directory:
   # only touch L1, leave L2 as it is
   python3 scripts/set_memory_sizes.py --l1 512KiB
 
-  # back to the upstream values (L1 128 KiB / L2 4 MiB)
+  # restore all upstream settings (L1/L2, FC stack 2 KiB, FC icache disabled)
   python3 scripts/set_memory_sizes.py --restore
+
+  # set the FC stack size in pulp-sdk link.ld (e.g. 16 KiB for vww_bw / training loops)
+  python3 scripts/set_memory_sizes.py --fc-stack 16KiB
+
+  # enable / disable the gvsoc FC instruction cache at reset
+  python3 scripts/set_memory_sizes.py --icache
+  python3 scripts/set_memory_sizes.py --no-icache
 
   # list the size units that --l1/--l2 accept
   python3 scripts/set_memory_sizes.py --units
@@ -59,10 +78,14 @@ ROOT = Path(__file__).resolve().parent.parent
 # the shared region is always the total minus this offset.
 L2_SHARED_OFFSET = 0x10000
 
-# Upstream ("original") configuration, i.e. the values in git before any of
-# the local memory changes: L1 = 128 KiB, L2 = 4 MiB.
-ORIG_L1_TOTAL = 0x00020000
-ORIG_L2_TOTAL = 0x00400000
+# Upstream ("original") values in gvsoc and pulp-sdk before local changes:
+#   gvsoc    : L1 = 64 KiB, L2 = 1600 KiB (shared 1536 KiB)
+#   pulp-sdk : L1 = 64 KiB, L2 = 512 KiB  (shared 448 KiB), FC stack = 2 KiB
+ORIG_GVSOC_L1 = 0x00010000
+ORIG_GVSOC_L2 = 0x00190000
+ORIG_SDK_L1 = 0x00010000
+ORIG_SDK_L2 = 0x00080000
+ORIG_FC_STACK = 0x800
 
 
 class Site:
@@ -112,47 +135,47 @@ SITES = [
     # --- gvsoc: the simulated memories -----------------------------------
     Site(GVSOC_CLUSTER, "gvsoc cluster L1 bank",
          r'"l1"\s*:\s*\{\s*"mapping"\s*:\s*\{\s*"base"\s*:\s*"0x10000000"\s*,\s*"size"\s*:\s*"(0x[0-9A-Fa-f]+)"',
-         lambda c: h8(c.l1_total), lambda: h8(ORIG_L1_TOTAL)),
+         lambda c: h8(c.l1_total), lambda: h8(ORIG_GVSOC_L1)),
     Site(GVSOC_CLUSTER, "gvsoc cluster L1 test-and-set alias",
          r'"ts_mapping"\s*:\s*\{\s*"base"\s*:\s*"0x10100000"\s*,\s*"size"\s*:\s*"(0x[0-9A-Fa-f]+)"',
-         lambda c: h8(c.l1_total), lambda: h8(ORIG_L1_TOTAL)),
+         lambda c: h8(c.l1_total), lambda: h8(ORIG_GVSOC_L1)),
     Site(GVSOC_SOC, "gvsoc soc L2 total",
          r'"l2"\s*:\s*\{\s*"base"\s*:\s*"0x1C000000"\s*,\s*"size"\s*:\s*"(0x[0-9A-Fa-f]+)"',
-         lambda c: h8(c.l2_total), lambda: h8(ORIG_L2_TOTAL)),
+         lambda c: h8(c.l2_total), lambda: h8(ORIG_GVSOC_L2)),
     Site(GVSOC_SOC, "gvsoc soc L2 shared banks",
          r'"base"\s*:\s*"0x1C010000"\s*,\s*"size"\s*:\s*"(0x[0-9A-Fa-f]+)"',
          lambda c: h8(c.l2_shared),
-         lambda: h8(ORIG_L2_TOTAL - L2_SHARED_OFFSET)),
+         lambda: h8(ORIG_GVSOC_L2 - L2_SHARED_OFFSET)),
     Site(GVSOC_L2SUB, "gvsoc L2 shared range",
          r"Area\(self,\s*'range',\s*0x1C010000,\s*(0x[0-9A-Fa-f]+)",
          lambda c: h8(c.l2_shared),
-         lambda: h8(ORIG_L2_TOTAL - L2_SHARED_OFFSET)),
+         lambda: h8(ORIG_GVSOC_L2 - L2_SHARED_OFFSET)),
     Site(GVSOC_L2SUB, "gvsoc L2 whole range",
          r"Area\(self,\s*'range',\s*0x1C000000,\s*(0x[0-9A-Fa-f]+)",
-         lambda c: h8(c.l2_total), lambda: h8(ORIG_L2_TOTAL)),
+         lambda c: h8(c.l2_total), lambda: h8(ORIG_GVSOC_L2)),
 
     # --- pulp-sdk: linker script and archi headers ------------------------
     # The regions end 4 bytes short of the bank: the first word is reserved.
     Site(SDK_LINK, "link.ld L2 region",
          r"L2\s+:\s*ORIGIN\s*=\s*0x1c000004,\s*LENGTH\s*=\s*(0x[0-9A-Fa-f]+)",
          lambda c: h8(c.l2_total - 4, upper=False),
-         lambda: h8(ORIG_L2_TOTAL - 4, upper=False)),
+         lambda: h8(ORIG_SDK_L2 - 4, upper=False)),
     Site(SDK_LINK, "link.ld L1 region",
          r"L1\s+:\s*ORIGIN\s*=\s*0x10000004,\s*LENGTH\s*=\s*(0x[0-9A-Fa-f]+)",
          lambda c: h8(c.l1_total - 4, upper=False),
-         lambda: h8(ORIG_L1_TOTAL - 4, upper=False)),
+         lambda: h8(ORIG_SDK_L1 - 4, upper=False)),
     Site(SDK_LINK, "link.ld L1_aliased region",
          r"L1_aliased\s+:\s*ORIGIN\s*=\s*0x00000004,\s*LENGTH\s*=\s*(0x[0-9A-Fa-f]+)",
          lambda c: h8(c.l1_total - 4, upper=False),
-         lambda: h8(ORIG_L1_TOTAL - 4, upper=False)),
+         lambda: h8(ORIG_SDK_L1 - 4, upper=False)),
     Site(SDK_MEMMAP, "memory_map.h ARCHI_L2_SHARED_SIZE",
          r"#define\s+ARCHI_L2_SHARED_SIZE\s+(0x[0-9A-Fa-f]+)",
          lambda c: h8(c.l2_shared, upper=False),
-         lambda: h8(ORIG_L2_TOTAL - L2_SHARED_OFFSET, upper=False)),
+         lambda: h8(ORIG_SDK_L2 - L2_SHARED_OFFSET, upper=False)),
     Site(SDK_PROPS, "properties.h ARCHI_L2_SHARED_SIZE",
          r"#define\s+ARCHI_L2_SHARED_SIZE\s+(0x[0-9A-Fa-f]+)",
          lambda c: h8(c.l2_shared, upper=False),
-         lambda: h8(ORIG_L2_TOTAL - L2_SHARED_OFFSET, upper=False)),
+         lambda: h8(ORIG_SDK_L2 - L2_SHARED_OFFSET, upper=False)),
 ]
 
 
@@ -224,11 +247,115 @@ def read_current():
     return l1, l2
 
 
+FC_STACK_RE = (
+    r"(stack_start\s*=\s*\.;\s*\n\s*\.\s*=\s*\.\s*\+\s*)(0x[0-9A-Fa-f]+)(;\s*\n\s*stack\s*=\s*\.;)"
+)
+
+
+def read_fc_stack():
+    """Return the FC stack size in bytes from pulp-sdk link.ld, or None if unreadable."""
+    full = ROOT / SDK_LINK
+    if not full.is_file():
+        return None
+    m = re.search(FC_STACK_RE, full.read_text())
+    return int(m.group(2), 16) if m else None
+
+
+def apply_fc_stack(size_bytes):
+    """Set the FC stack size in pulp-sdk link.ld."""
+    full = ROOT / SDK_LINK
+    if not full.is_file():
+        print("  SKIP  link.ld FC stack (file not found: %s)" % SDK_LINK)
+        return
+    text = full.read_text()
+    matches = list(re.finditer(FC_STACK_RE, text))
+    if len(matches) != 1:
+        print("  WARN  link.ld FC stack: expected 1 match in %s, found %d -- left untouched"
+              % (SDK_LINK, len(matches)))
+        return
+    m = matches[0]
+    old_literal = m.group(2)
+    new_literal = "0x%x" % size_bytes
+    if int(old_literal, 16) == size_bytes:
+        print("  ok    %-46s %s (unchanged)" % ("link.ld FC stack", new_literal))
+        return
+    new_text = text[:m.start(2)] + new_literal + text[m.end(2):]
+    full.write_text(new_text)
+    print("  set   %-46s %s -> %s" % ("link.ld FC stack", old_literal, new_literal))
+
+
+def read_fc_icache():
+    """Return True if fc_icache has 'enabled': true in soc.json, False otherwise, or None if missing."""
+    full = ROOT / GVSOC_SOC
+    if not full.is_file():
+        return None
+    m = re.search(
+        r'"fc_icache"\s*:\s*\{[^{}]*"config"\s*:\s*\{([^{}]*)\}',
+        full.read_text(),
+    )
+    if not m:
+        return None
+    em = re.search(r'"enabled"\s*:\s*(true|false)', m.group(1))
+    return em.group(1) == "true" if em else False
+
+
+def apply_fc_icache(enable):
+    """Enable or disable (restore upstream default) fc_icache in gvsoc soc.json."""
+    full = ROOT / GVSOC_SOC
+    if not full.is_file():
+        print("  SKIP  gvsoc soc fc_icache (file not found: %s)" % GVSOC_SOC)
+        return
+    text = full.read_text()
+    pat = re.compile(
+        r'("fc_icache"\s*:\s*\{[^{}]*"config"\s*:\s*\{)([^{}]*)(\})',
+    )
+    matches = list(pat.finditer(text))
+    if len(matches) != 1:
+        print("  WARN  gvsoc soc fc_icache: expected 1 match in %s, found %d -- left untouched"
+              % (GVSOC_SOC, len(matches)))
+        return
+
+    m = matches[0]
+    body = m.group(2)
+    cur = read_fc_icache()
+    if cur == enable:
+        state = "enabled" if enable else "disabled"
+        print("  ok    %-46s %s (unchanged)" % ("gvsoc soc fc_icache", state))
+        return
+
+    if enable:
+        if re.search(r'"enabled"\s*:\s*(?:true|false)', body):
+            new_body = re.sub(r'("enabled"\s*:\s*)(?:true|false)', r'\1true', body, count=1)
+        else:
+            # Insert `"enabled": true` after the last entry, matching its indentation.
+            new_body = re.sub(
+                r'([ \t]+)("[^"]+"\s*:\s*[^,\n]+)(\s*)$',
+                r'\1\2,\n\1"enabled": true\3',
+                body,
+                count=1,
+            )
+    else:
+        # Remove the `"enabled": ...` entry so the file matches upstream cleanly.
+        new_body = re.sub(r',\s*\n[ \t]*"enabled"\s*:\s*(?:true|false)', '', body, count=1)
+        new_body = re.sub(r'[ \t]*"enabled"\s*:\s*(?:true|false)\s*,?\s*\n?', '', new_body, count=1)
+
+    new_text = text[:m.start(2)] + new_body + text[m.end(2):]
+    full.write_text(new_text)
+    print("  set   %-46s %s -> %s"
+          % ("gvsoc soc fc_icache",
+             "enabled" if cur else "disabled",
+             "enabled" if enable else "disabled"))
+
+
 def show_current():
     l1, l2 = read_current()
+    fc_stack = read_fc_stack()
+    icache = read_fc_icache()
     print("Currently configured (from the gvsoc memory maps):")
     print("  L1 total : %s" % (human(l1) if l1 else "<could not read>"))
     print("  L2 total : %s" % (human(l2) if l2 else "<could not read>"))
+    print("  FC stack : %s" % ("%s (0x%x)" % (human(fc_stack), fc_stack) if fc_stack else "<could not read>"))
+    print("  FC icache: %s" % ("<could not read>" if icache is None else ("enabled" if icache else "disabled")))
     print()
     print("Per-site values:")
     for site in SITES:
@@ -281,6 +408,18 @@ def validate(cfg):
     if cfg.l2_total <= L2_SHARED_OFFSET:
         errors.append("L2 total must exceed the %s of private banks"
                       % human(L2_SHARED_OFFSET))
+    elif cfg.l2_shared % (12 * 4 * 4):
+        # gvsoc l2_subsystem.py divides l2_shared across 12 regions x 4 banks = 48 cuts.
+        # Unaligned cut sizes truncate in int(...) and hang GVSoC on boot.
+        step = 12 * 1024  # lcm(4 KiB, 192 B)
+        sug_shared = ((cfg.l2_shared + step - 1) // step) * step
+        sug_total = sug_shared + L2_SHARED_OFFSET
+        errors.append(
+            "L2 shared (%s = %s total - %s private) must be divisible by 48*4 bytes "
+            "(gvsoc 12 regions x 4 banks); try --l2 %s (%s shared)"
+            % (human(cfg.l2_shared), human(cfg.l2_total), human(L2_SHARED_OFFSET),
+               human(sug_total).replace(" ", ""), human(sug_shared))
+        )
     # The L1 banks are aliased into the cluster's low address space, and gvsoc
     # maps the test-and-set region at a fixed 1 MiB offset above the banks.
     if cfg.l1_total > 0x00100000:
@@ -299,10 +438,17 @@ def main(argv=None):
                         help="total L1 (cluster TCDM) size")
     parser.add_argument("--l2", type=parse_size, metavar="SIZE",
                         help="total L2 size (private banks included)")
+    parser.add_argument("--fc-stack", type=parse_size, metavar="SIZE",
+                        help="FC stack size in pulp-sdk link.ld (default upstream: %s)"
+                             % human(ORIG_FC_STACK))
+    icache_grp = parser.add_mutually_exclusive_group()
+    icache_grp.add_argument("--icache", dest="icache", action="store_true", default=None,
+                            help="enable the gvsoc FC instruction cache at reset")
+    icache_grp.add_argument("--no-icache", dest="icache", action="store_false",
+                            help="disable the gvsoc FC instruction cache at reset (upstream default)")
     parser.add_argument("--restore", action="store_true",
-                        help="restore the original, pre-change values "
-                             "(L1 %s / L2 %s)" % (human(ORIG_L1_TOTAL),
-                                                  human(ORIG_L2_TOTAL)))
+                        help="restore all upstream values (L1/L2, FC stack %s, FC icache disabled)"
+                             % human(ORIG_FC_STACK))
     parser.add_argument("--show", action="store_true",
                         help="print the values currently configured and exit")
     parser.add_argument("--units", action="store_true",
@@ -318,38 +464,51 @@ def main(argv=None):
         return 0
 
     if args.restore:
-        if args.l1 or args.l2:
-            parser.error("--restore cannot be combined with --l1/--l2")
-        print("Restoring the original pulp_open memory configuration "
-              "(L1 %s / L2 %s)"
-              % (human(ORIG_L1_TOTAL), human(ORIG_L2_TOTAL)))
+        if args.l1 or args.l2 or args.fc_stack or args.icache is not None:
+            parser.error("--restore cannot be combined with --l1/--l2/--fc-stack/--icache/--no-icache")
+        print("Restoring upstream pulp_open configuration "
+              "(gvsoc L1 %s / L2 %s, pulp-sdk L1 %s / L2 %s, FC stack %s, FC icache disabled)"
+              % (human(ORIG_GVSOC_L1), human(ORIG_GVSOC_L2),
+                 human(ORIG_SDK_L1), human(ORIG_SDK_L2), human(ORIG_FC_STACK)))
         for site in SITES:
             apply_site(site, site.original())
+        apply_fc_stack(ORIG_FC_STACK)
+        apply_fc_icache(False)
     else:
-        if not args.l1 and not args.l2:
-            parser.error("give --l1 and/or --l2, or use --restore / --show / --units")
-        # A partial request keeps whatever the other level is set to now, so
-        # --l1 alone does not quietly reset L2.
-        cur_l1, cur_l2 = read_current()
-        l1_total = args.l1 or cur_l1
-        l2_total = args.l2 or cur_l2
-        if l1_total is None or l2_total is None:
-            parser.error("could not read the current size of the level you left "
-                         "unspecified; pass both --l1 and --l2")
-        cfg = Cfg(l1_total, l2_total)
-
-        errors = validate(cfg)
-        if errors:
-            for err in errors:
-                print("error: %s" % err, file=sys.stderr)
+        if not args.l1 and not args.l2 and not args.fc_stack and args.icache is None:
+            parser.error("give --l1, --l2, --fc-stack, and/or --icache/--no-icache, "
+                         "or use --restore / --show / --units")
+        if args.fc_stack and args.fc_stack % 16:
+            print("error: FC stack (%s) must be a multiple of 16 bytes"
+                  % human(args.fc_stack), file=sys.stderr)
             return 1
+        if args.l1 or args.l2:
+            # A partial request keeps whatever the other level is set to now, so
+            # --l1 alone does not quietly reset L2.
+            cur_l1, cur_l2 = read_current()
+            l1_total = args.l1 or cur_l1
+            l2_total = args.l2 or cur_l2
+            if l1_total is None or l2_total is None:
+                parser.error("could not read the current size of the level you left "
+                             "unspecified; pass both --l1 and --l2")
+            cfg = Cfg(l1_total, l2_total)
 
-        print("Setting the pulp_open memory configuration")
-        print("  L1 total %s" % human(cfg.l1_total))
-        print("  L2 total %s (shared %s)"
-              % (human(cfg.l2_total), human(cfg.l2_shared)))
-        for site in SITES:
-            apply_site(site, site.value(cfg))
+            errors = validate(cfg)
+            if errors:
+                for err in errors:
+                    print("error: %s" % err, file=sys.stderr)
+                return 1
+
+            print("Setting the pulp_open memory configuration")
+            print("  L1 total %s" % human(cfg.l1_total))
+            print("  L2 total %s (shared %s)"
+                  % (human(cfg.l2_total), human(cfg.l2_shared)))
+            for site in SITES:
+                apply_site(site, site.value(cfg))
+        if args.fc_stack:
+            apply_fc_stack(args.fc_stack)
+        if args.icache is not None:
+            apply_fc_icache(args.icache)
 
     print()
     print("Rebuild for the new sizes to take effect:")
